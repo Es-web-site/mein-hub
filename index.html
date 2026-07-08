@@ -270,7 +270,7 @@ canvas#bg {
 
 /* ── Snake ── */
 .snake-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-#snakeCanvas { display: block; border-radius: 12px; border: 1px solid var(--border); max-width: 100%; }
+#snakeCanvas { display: block; border-radius: 12px; border: 1px solid var(--border); max-width: 100%; touch-action: none; }
 .snake-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .score-pill {
   background: rgba(127,119,221,0.15); border: 1px solid rgba(127,119,221,0.3);
@@ -278,9 +278,24 @@ canvas#bg {
 }
 .score-pill b { color: #fff; }
 .snake-hint { font-size: 11px; color: rgba(175,169,236,0.4); font-family: var(--mono); }
+.snake-opt { display: flex; align-items: center; gap: 7px; font-size: 12px; color: rgba(175,169,236,0.55); font-family: var(--mono); }
+.snake-select {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(10,8,28,0.7);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--sans);
+  outline: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+}
+.snake-select:focus { border-color: rgba(127,119,221,0.7); }
+.snake-select:disabled { opacity: .45; cursor: not-allowed; }
 
 /* D-Pad (mobile only) */
-.dpad { display: none; }
+.snake-swipe-hint { display: none; align-items: center; gap: 6px; font-size: 12px; color: rgba(175,169,236,0.45); font-family: var(--mono); }
 
 /* ── Week / Notes ── */
 .week-top { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
@@ -469,35 +484,8 @@ canvas#bg {
 
   /* Snake: resize canvas to fit screen */
   #snakeCanvas { width: 100% !important; height: auto !important; }
-  .snake-hint { display: none; } /* replaced by D-Pad */
-
-  /* D-Pad controller for mobile snake */
-  .dpad {
-    display: grid;
-    grid-template-areas: ". up ." "left . right" ". down .";
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 6px;
-    margin-top: 12px;
-    width: 160px;
-    align-self: center;
-  }
-  .dpad-btn {
-    width: 50px; height: 50px;
-    border-radius: 12px;
-    border: 1px solid rgba(127,119,221,0.35);
-    background: rgba(127,119,221,0.12);
-    color: var(--accent2);
-    font-size: 20px;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer; user-select: none; -webkit-user-select: none;
-    transition: background .15s;
-    touch-action: manipulation;
-  }
-  .dpad-btn:active { background: rgba(127,119,221,0.35); }
-  .dpad-up    { grid-area: up; }
-  .dpad-left  { grid-area: left; }
-  .dpad-right { grid-area: right; }
-  .dpad-down  { grid-area: down; }
+  .snake-hint { display: none; } /* auf Mobile ersetzt durch Wisch-Steuerung */
+  .snake-swipe-hint { display: flex !important; }
 
   /* Wochenbericht entries full width */
   .entry-row .xinput { font-size: 14px; padding: 9px 11px; }
@@ -593,14 +581,27 @@ canvas#bg {
       <div class="snake-bar">
         <button class="xbtn green" onclick="startSnake()"><i class="ti ti-player-play" aria-hidden="true"></i>Neues Spiel</button>
         <div class="score-pill">Score: <b id="snakeScore">0</b></div>
+        <label class="snake-opt">Tempo
+          <select id="snakeSpeedSel" class="snake-select" onchange="onSnakeSpeedChange()">
+            <option value="150">Langsam</option>
+            <option value="110" selected>Normal</option>
+            <option value="80">Schnell</option>
+            <option value="55">Sehr schnell</option>
+          </select>
+        </label>
+        <label class="snake-opt">Feld
+          <select id="snakeSizeSel" class="snake-select" onchange="onSnakeSizeChange()">
+            <option value="sm">Klein</option>
+            <option value="md" selected>Mittel</option>
+            <option value="lg">Groß</option>
+          </select>
+        </label>
         <span class="snake-hint">↑ ↓ ← → Pfeiltasten</span>
       </div>
-      <!-- Mobile D-Pad -->
-      <div class="dpad">
-        <button class="dpad-btn dpad-up"    ontouchstart="dpadPress('up')"   onclick="dpadPress('up')">↑</button>
-        <button class="dpad-btn dpad-left"  ontouchstart="dpadPress('left')" onclick="dpadPress('left')">←</button>
-        <button class="dpad-btn dpad-right" ontouchstart="dpadPress('right')"onclick="dpadPress('right')">→</button>
-        <button class="dpad-btn dpad-down"  ontouchstart="dpadPress('down')" onclick="dpadPress('down')">↓</button>
+      <!-- Mobile: Wisch-Steuerung statt Buttons -->
+      <div class="snake-swipe-hint">
+        <i class="ti ti-arrows-move" aria-hidden="true"></i>
+        Auf dem Spielfeld in die gewünschte Richtung wischen
       </div>
     </div>
   </div>
@@ -755,71 +756,205 @@ renderTodos();
 const sc=document.getElementById('snakeCanvas'), sx=sc.getContext('2d');
 const SG=20;
 let SCOLS, SROWS;
+/* Feldgrößen-Presets (Desktop-Pixelmaße; auf Mobile wird proportional zur Bildschirmbreite skaliert) */
+const SNAKE_SIZES={ sm:{w:360,h:240,mobileRatio:0.45}, md:{w:560,h:340,mobileRatio:0.55}, lg:{w:760,h:460,mobileRatio:0.7} };
+function snakeSizePreset(){
+  const sel=document.getElementById('snakeSizeSel');
+  return SNAKE_SIZES[sel?sel.value:'md']||SNAKE_SIZES.md;
+}
+function snakeSpeedMs(){
+  const sel=document.getElementById('snakeSpeedSel');
+  return sel?parseInt(sel.value,10):110;
+}
 function snakeResize(){
+  const preset=snakeSizePreset();
   if(window.innerWidth<768){
     const w=sc.parentElement.clientWidth||320;
-    sc.width=Math.floor(w/SG)*SG; sc.height=Math.floor(w*0.55/SG)*SG;
+    sc.width=Math.floor(w/SG)*SG; sc.height=Math.floor(w*preset.mobileRatio/SG)*SG;
   } else {
-    sc.width=560; sc.height=340;
+    sc.width=preset.w; sc.height=preset.h;
   }
   SCOLS=sc.width/SG; SROWS=sc.height/SG;
-  drawSnakeIdle();
+  if(!srun) drawSnakeIdle();
 }
 window.addEventListener('resize',()=>{ if(!srun) snakeResize(); });
 
-let sn,fd,sdx,sdy,sscore,sint,srun=false;
+let sn, prevSn, fd, sdx, sdy, sscore, srun=false;
+let dirQueue=[], lastTick=0, rafId=null;
+let TICK_MS=110; // Logik-Geschwindigkeit (Spielfeld-Schritt); wird beim Start aus dem Tempo-Auswahlfeld gesetzt
+
+function onSnakeSpeedChange(){ if(!srun) TICK_MS=snakeSpeedMs(); }
+function onSnakeSizeChange(){ if(!srun) snakeResize(); }
+
 function drawSnakeIdle(){
   sx.fillStyle='#050510'; sx.fillRect(0,0,sc.width,sc.height);
   sx.fillStyle='rgba(127,119,221,0.45)'; sx.font='14px "DM Mono",monospace'; sx.textAlign='center';
   sx.fillText('Neues Spiel starten', sc.width/2, sc.height/2);
 }
+
 function startSnake(){
+  TICK_MS=snakeSpeedMs();
   snakeResize();
-  clearInterval(sint);
+  if(rafId) cancelAnimationFrame(rafId);
   sn=[{x:Math.floor(SCOLS/2),y:Math.floor(SROWS/2)}];
-  sdx=1;sdy=0;sscore=0;
+  prevSn=sn.map(s=>({x:s.x,y:s.y}));
+  sdx=1; sdy=0; sscore=0; dirQueue=[];
   document.getElementById('snakeScore').textContent=0;
-  spawnFd(); srun=true; sint=setInterval(stepSnake,110);
+  spawnFd();
+  srun=true;
+  document.getElementById('snakeSpeedSel').disabled=true;
+  document.getElementById('snakeSizeSel').disabled=true;
+  lastTick=performance.now();
+  rafId=requestAnimationFrame(snakeLoop);
 }
-function spawnFd(){ fd={x:Math.floor(Math.random()*SCOLS),y:Math.floor(Math.random()*SROWS)}; }
+
+function spawnFd(){
+  let p;
+  do{ p={x:Math.floor(Math.random()*SCOLS),y:Math.floor(Math.random()*SROWS)}; }
+  while(sn.some(s=>s.x===p.x&&s.y===p.y));
+  fd=p;
+}
+
+/* Nimmt die zuletzt gedrückte gültige Richtung aus der Warteschlange,
+   damit schnelle Tastendrücke zwischen zwei Logik-Schritten nicht verloren gehen */
+function applyQueuedDir(){
+  while(dirQueue.length){
+    const d=dirQueue.shift();
+    if(d.dx===-sdx && d.dy===-sdy) continue; // kein 180°-Turn
+    if(d.dx===sdx && d.dy===sdy) continue;
+    sdx=d.dx; sdy=d.dy;
+    break;
+  }
+}
+
 function stepSnake(){
+  applyQueuedDir();
+  prevSn=sn.map(s=>({x:s.x,y:s.y}));
   const h={x:sn[0].x+sdx,y:sn[0].y+sdy};
   if(h.x<0||h.x>=SCOLS||h.y<0||h.y>=SROWS||sn.some(s=>s.x===h.x&&s.y===h.y)){
-    clearInterval(sint); srun=false;
-    sx.fillStyle='rgba(0,0,0,.65)'; sx.fillRect(0,0,sc.width,sc.height);
-    sx.fillStyle='#AFA9EC'; sx.font='500 18px "Syne",sans-serif'; sx.textAlign='center';
-    sx.fillText('Game Over — Score: '+sscore, sc.width/2, sc.height/2-10);
-    sx.fillStyle='rgba(127,119,221,0.55)'; sx.font='13px "DM Mono",monospace';
-    sx.fillText('Neues Spiel starten', sc.width/2, sc.height/2+16);
+    gameOverSnake();
     return;
   }
   sn.unshift(h);
-  if(h.x===fd.x&&h.y===fd.y){ sscore+=10; document.getElementById('snakeScore').textContent=sscore; spawnFd(); }
-  else sn.pop();
-  sx.fillStyle='#050510'; sx.fillRect(0,0,sc.width,sc.height);
-  sn.forEach((s,i)=>{
-    sx.fillStyle=i===0?'#97C459':`rgba(99,153,34,${Math.max(0.2,0.8-i*0.012)})`;
-    sx.beginPath(); sx.roundRect(s.x*SG+1,s.y*SG+1,SG-2,SG-2,3); sx.fill();
-  });
-  sx.fillStyle='#D85A30';
-  sx.beginPath(); sx.roundRect(fd.x*SG+1,fd.y*SG+1,SG-2,SG-2,3); sx.fill();
+  if(h.x===fd.x&&h.y===fd.y){
+    sscore+=10;
+    document.getElementById('snakeScore').textContent=sscore;
+    prevSn.push({x:prevSn[prevSn.length-1].x,y:prevSn[prevSn.length-1].y});
+    spawnFd();
+  } else {
+    sn.pop();
+  }
 }
-/* Keyboard */
+
+function gameOverSnake(){
+  srun=false;
+  document.getElementById('snakeSpeedSel').disabled=false;
+  document.getElementById('snakeSizeSel').disabled=false;
+  if(rafId) cancelAnimationFrame(rafId);
+  sx.fillStyle='rgba(0,0,0,.65)'; sx.fillRect(0,0,sc.width,sc.height);
+  sx.fillStyle='#AFA9EC'; sx.font='500 18px "Syne",sans-serif'; sx.textAlign='center';
+  sx.fillText('Game Over — Score: '+sscore, sc.width/2, sc.height/2-10);
+  sx.fillStyle='rgba(127,119,221,0.55)'; sx.font='13px "DM Mono",monospace';
+  sx.fillText('Neues Spiel starten', sc.width/2, sc.height/2+16);
+}
+
+/* Game-Loop: Logik läuft in festen TICK_MS-Schritten, Rendering läuft mit
+   requestAnimationFrame und interpoliert zwischen altem und neuem Zustand → flüssige Bewegung */
+function snakeLoop(now){
+  if(!srun) return;
+  let elapsed=now-lastTick;
+  if(elapsed>=TICK_MS){
+    lastTick=now-(elapsed%TICK_MS);
+    stepSnake();
+    if(!srun) return;
+    elapsed=now-lastTick;
+  }
+  const t=Math.min(1, elapsed/TICK_MS);
+  renderSnake(t);
+  rafId=requestAnimationFrame(snakeLoop);
+}
+
+function renderSnake(t){
+  sx.fillStyle='#050510'; sx.fillRect(0,0,sc.width,sc.height);
+  drawApple();
+  for(let i=sn.length-1;i>=0;i--){
+    const a=prevSn[i]||sn[i], b=sn[i];
+    const gx=a.x+(b.x-a.x)*t, gy=a.y+(b.y-a.y)*t;
+    drawSegment(gx,gy,i);
+  }
+}
+
+function drawApple(){
+  const cx=fd.x*SG+SG/2, cy=fd.y*SG+SG/2, r=SG*0.36;
+  sx.strokeStyle='#6b4226'; sx.lineWidth=2; sx.lineCap='round';
+  sx.beginPath(); sx.moveTo(cx,cy-r+1); sx.lineTo(cx+2,cy-r-5); sx.stroke();
+  sx.fillStyle='#5CAA3C';
+  sx.beginPath(); sx.ellipse(cx+6,cy-r-4,4.2,2.4,Math.PI/3.5,0,Math.PI*2); sx.fill();
+  const g=sx.createRadialGradient(cx-r*0.4,cy-r*0.4,1,cx,cy,r*1.3);
+  g.addColorStop(0,'#FF7A54'); g.addColorStop(1,'#C23B1E');
+  sx.fillStyle=g;
+  sx.beginPath(); sx.arc(cx,cy,r,0,Math.PI*2); sx.fill();
+  sx.fillStyle='rgba(255,255,255,0.35)';
+  sx.beginPath(); sx.ellipse(cx-r*0.35,cy-r*0.35,r*0.26,r*0.15,Math.PI/4,0,Math.PI*2); sx.fill();
+}
+
+function drawSegment(gx,gy,i){
+  const px=gx*SG, py=gy*SG, isHead=i===0;
+  if(isHead){
+    const g=sx.createLinearGradient(px,py,px+SG,py+SG);
+    g.addColorStop(0,'#BCE873'); g.addColorStop(1,'#7CAE3A');
+    sx.fillStyle=g;
+  } else {
+    const shade=Math.max(0.35,0.95-i*0.05);
+    sx.fillStyle=`rgba(124,174,58,${shade})`;
+  }
+  sx.beginPath(); sx.roundRect(px+1,py+1,SG-2,SG-2,isHead?7:5); sx.fill();
+
+  if(isHead){
+    const cx=px+SG/2, cy=py+SG/2;
+    const fx=sdx*4, fy=sdy*4;
+    const ox=-sdy*4, oy=sdx*4;
+    const eye1={x:cx+fx+ox, y:cy+fy+oy};
+    const eye2={x:cx+fx-ox, y:cy+fy-oy};
+    sx.fillStyle='#0c1a08';
+    sx.beginPath(); sx.arc(eye1.x,eye1.y,1.8,0,Math.PI*2); sx.fill();
+    sx.beginPath(); sx.arc(eye2.x,eye2.y,1.8,0,Math.PI*2); sx.fill();
+  }
+}
+
+/* Keyboard (Desktop) */
 document.addEventListener('keydown',e=>{
   if(!srun)return;
-  if(e.key==='ArrowUp'&&sdy!==1){sdx=0;sdy=-1;e.preventDefault();}
-  else if(e.key==='ArrowDown'&&sdy!==-1){sdx=0;sdy=1;e.preventDefault();}
-  else if(e.key==='ArrowLeft'&&sdx!==1){sdx=-1;sdy=0;e.preventDefault();}
-  else if(e.key==='ArrowRight'&&sdx!==-1){sdx=1;sdy=0;e.preventDefault();}
+  let d=null;
+  if(e.key==='ArrowUp') d={dx:0,dy:-1};
+  else if(e.key==='ArrowDown') d={dx:0,dy:1};
+  else if(e.key==='ArrowLeft') d={dx:-1,dy:0};
+  else if(e.key==='ArrowRight') d={dx:1,dy:0};
+  if(d){ e.preventDefault(); if(dirQueue.length<2) dirQueue.push(d); }
 });
-/* D-Pad (mobile) */
-function dpadPress(dir){
+
+/* Wisch-Steuerung (Mobile): Richtung ergibt sich aus der Wischbewegung auf dem Spielfeld */
+let swipeX=0, swipeY=0, swiping=false;
+const SWIPE_MIN=24; // Mindestweg in Pixeln, damit ein Wischer als Richtungswechsel zählt
+sc.addEventListener('touchstart',e=>{
   if(!srun)return;
-  if(dir==='up'&&sdy!==1){sdx=0;sdy=-1;}
-  else if(dir==='down'&&sdy!==-1){sdx=0;sdy=1;}
-  else if(dir==='left'&&sdx!==1){sdx=-1;sdy=0;}
-  else if(dir==='right'&&sdx!==-1){sdx=1;sdy=0;}
-}
+  const t=e.touches[0];
+  swipeX=t.clientX; swipeY=t.clientY; swiping=true;
+},{passive:true});
+sc.addEventListener('touchmove',e=>{
+  if(!srun||!swiping)return;
+  e.preventDefault(); // verhindert Scrollen der Seite während des Wischens
+},{passive:false});
+sc.addEventListener('touchend',e=>{
+  if(!srun||!swiping)return;
+  swiping=false;
+  const t=e.changedTouches[0];
+  const dx=t.clientX-swipeX, dy=t.clientY-swipeY;
+  const ax=Math.abs(dx), ay=Math.abs(dy);
+  if(Math.max(ax,ay)<SWIPE_MIN)return; // zu kurz gewischt, ignorieren
+  const d = ax>ay ? {dx:dx>0?1:-1,dy:0} : {dx:0,dy:dy>0?1:-1};
+  if(dirQueue.length<2) dirQueue.push(d);
+},{passive:true});
 snakeResize();
 
 /* ── Week / Notes ── */
@@ -827,7 +962,7 @@ let weekOffset=0;
 const DAYS_CFG=[
   {name:'Montag',   groups:[{label:'Berufsschule',fields:['LF4','LF3','LF2','LF5']}]},
   {name:'Dienstag', groups:[{label:'Betriebliche Tätigkeiten',fields:['1','2','3','4']},{label:'Themen der Woche',fields:['a','b','c']}]},
-  {name:'Mittwoch', groups:[{label:'Berufsschule',fields:['LF3','WPO','ENG']}]},
+  {name:'Mittwoch', groups:[{label:'Betriebliche Tätigkeiten',fields:['1','2','3','4']},{label:'Themen der Woche',fields:['a','b','c']}]},
   {name:'Donnerstag',groups:[{label:'Betriebliche Tätigkeiten',fields:['1','2','3','4']},{label:'Themen der Woche',fields:['a','b','c']}]},
   {name:'Freitag',  groups:[{label:'Betriebliche Tätigkeiten',fields:['1','2','3','4']},{label:'Themen der Woche',fields:['a','b','c']}]}
 ];
